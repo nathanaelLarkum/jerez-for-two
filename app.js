@@ -142,7 +142,10 @@ function factList(s, n) {
   } }); return el('li', {}, t) };
   const have = facts(n); list.append(...have.concat(Array(Math.max(0, FACTS - have.length)).fill('')).map(row));
   return el('div', {}, el('h3', { textContent: 'My facts' }), el('p', { className: 'lock', textContent: `${FACTS} facts, one in each box.` }), claudeFacts(s, n), list,
-    el('label', { textContent: 'One fake fact' }, el('small', { textContent: `Make it sound real. ${PEOPLE[other()]} has to spot it later.` }), el('textarea', { id: 'fake', rows: 2, value: n.fake || '', oninput: e => { n.fake = e.target.value.replace(/\s+/g, ' ').trim(); stored() } })), status);
+    el('label', { textContent: 'One fake fact' }, el('small', { textContent: `Make it sound real. ${PEOPLE[other()]} has to spot it later.` }), el('textarea', { id: 'fake', rows: 2, value: n.fake || '', oninput: e => { n.fake = e.target.value.replace(/\s+/g, ' ').trim(); stored() } })), status,
+    el('button', { className: 'main', id: 'save-notes', textContent: 'Save my notes', onclick: () => {
+      if (!told(s, n).length) status.textContent = 'Write a fact first.'; else if (save()) open(s); else stored();
+    } }));
 }
 function open(s, edit) {
   const box = el('div', { className: 'in' }), secret = s.lead === other(), parts = [];
@@ -151,11 +154,11 @@ function open(s, edit) {
   if (secret) box.append(el('p', { textContent: known(s) ? `Listen to ${PEOPLE[s.lead]}. There are questions about this in the quiz.` : `${PEOPLE[s.lead]} knows the way. Follow, and tap the button when you arrive.` }));
   else {
     const own = mine(s) ? told(s, data.notes[s.id]) : [];
-    if (data.visited[s.id] && own.length && !edit) box.append(el('h3', { textContent: 'Your notes' }), el('ul', { className: 'notes' }, ...own.map(t => el('li', { textContent: t }))), el('button', { className: 'opt', id: 'edit', textContent: 'Edit my notes', onclick: () => open(s, true) }));
+    if (own.length && !edit) box.append(el('h3', { textContent: 'Your notes' }), el('ul', { className: 'notes' }, ...own.map(t => el('li', { textContent: t }))), el('button', { className: 'opt', id: 'edit', textContent: 'Edit my notes', onclick: () => open(s, true) }));
     if (mine(s)) box.append(el('h3', { textContent: 'Ready-made facts' }));
     box.append(el('ul', {}, ...s.tell.map(t => el('li', { textContent: t }))));
   }
-  if (mine(s) && (edit || !data.visited[s.id] || !told(s, data.notes[s.id]).length)) {
+  if (mine(s) && (edit || !told(s, data.notes[s.id]).length)) {
     const n = data.notes[s.id] ||= {};
     const field = (key, label, tag) => el('label', { textContent: label }, el(tag, { id: 'f-' + key, value: n[key] || '', rows: 4, oninput: e => { n[key] = e.target.value; save() } }));
     box.append(factList(s, n), el('details', { className: 'peek' }, el('summary', { textContent: 'Extra question, no points' }), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input')));
