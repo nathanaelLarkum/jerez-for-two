@@ -6,7 +6,7 @@ const COLOURS = [['Baby blue', '#b5daf5', '#14213d'], ['Sky blue', '#56b4ec', '#
   ['Red', '#c62f3b', '#fff'], ['Orange', '#f0892b', '#14213d'], ['Yellow', '#f5cb45', '#14213d'], ['Pink', '#f2a0bd', '#14213d']];
 
 // How many fact boxes each stop has. There is one more box for a fake fact.
-const FACTS = 10;
+const FACTS = 4;
 
 // Points outside the scavenger hunt. first: extra for a right guess that was never changed.
 // quiz: the most the quiz can earn, shared out by how many answers were right. perStop: how many facts from each stop go in the quiz.

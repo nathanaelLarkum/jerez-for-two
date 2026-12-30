@@ -20,6 +20,7 @@ function start(id) {
   if (!COLOURS.some(c => c[0] === data.colour)) { data.colour = COLOURS[Math.floor(Math.random() * COLOURS.length)][0]; data.photos = 0; save() }
   data.photos = Math.min(PHOTOS, data.photos); data.changes ||= 0; picked = null;
   data.hunt = Object.assign({ ticks: {}, year: '' }, data.hunt); data.final ||= {}; data.asked ||= {};
+  for (const n of Object.values(data.notes)) if (facts(n).length > FACTS) { n.facts = facts(n).slice(0, FACTS); save() }   // the limit used to be 10
   $('pick').hidden = true; $('app').hidden = false; $('hello').textContent = 'Hi, ' + PEOPLE[id];
   tab('stops');
   navigator.storage?.persist?.().catch(() => {});   // ask the phone not to clear the notes
@@ -93,20 +94,54 @@ function drawStops() {
 // ---- one stop ----
 const facts = n => n?.facts || (n?.text || '').split('\n').map(t => t.trim()).filter(Boolean);   // older notes were one block of text
 const told = (s, n) => order([...facts(n), ...(n?.fake ? [n.fake] : [])], s.id);   // the facts with the fake mixed in
-function factList(n) {
+const factFormat = s => `Find ${FACTS} true facts and 1 made-up fact about ${s.name} in Jerez de la Frontera, Spain. I am a tour guide there for the day, and my partner will be quizzed on them.
+
+Rules:
+- Each one is a single sentence of 20 words or fewer.
+- The ${FACTS} facts must be true. Check them, and leave out anything you are not sure of.
+- Include a year, number or name where you can, because these become quiz questions.
+- The fake must sound just as believable as the real ones, in the same style and length.
+
+Reply with only these ${FACTS + 1} lines, with no introduction, links or sources:
+${'FACT: ...\n'.repeat(FACTS)}FAKE: ...`;
+function readFacts(text) {   // copes with bullets, numbers and bold around the FACT and FAKE labels
+  const found = { facts: [], fake: '' };
+  for (const line of text.replace(/\*/g, '').split('\n')) {
+    const m = line.match(/^[\s>\-•–\d.)#]*(FACT|FAKE)(?: FACT)?\s*\d*\s*[:.)–-]\s*(\S.*)$/i); if (!m) continue;
+    if (m[1].toUpperCase() === 'FAKE') found.fake ||= m[2].trim(); else if (found.facts.length < FACTS) found.facts.push(m[2].trim());
+  }
+  return found;
+}
+function claudeFacts(s, n) {
+  const note = el('p', { className: 'lock', role: 'status' }), prompt = factFormat(s);
+  const copy = el('button', { className: 'opt', id: 'copy-format', textContent: 'Copy format', onclick: async () => {
+    try { await navigator.clipboard.writeText(prompt); copy.textContent = 'Copied ✓'; setTimeout(() => copy.textContent = 'Copy format', 3000) }
+    catch { const t = el('textarea', { value: prompt, rows: 6, readOnly: true, ariaLabel: 'Format to copy' }); copy.replaceWith(t); t.select(); note.textContent = 'Copy the selected text yourself.' }
+  } });
+  const fill = el('button', { className: 'main', id: 'fill-facts', disabled: true, textContent: facts(n).length || n.fake ? 'Replace my facts with these' : 'Fill in my facts', onclick: () => {
+    const got = readFacts(paste.value); n.facts = got.facts; if (got.fake) n.fake = got.fake; save(); open(s, true); document.querySelector('.facts').scrollIntoView();
+  } });
+  const paste = el('textarea', { id: 'paste-facts', rows: 4, oninput: () => {
+    const got = readFacts(paste.value); fill.disabled = !got.facts.length;
+    note.textContent = !paste.value.trim() ? '' : got.facts.length ? `Found ${got.facts.length} of ${FACTS} facts and ${got.fake ? 'a fake' : 'no fake'}.` : 'No facts found. Each line should start with FACT: or FAKE:';
+  } });
+  return el('details', { className: 'peek' }, el('summary', { textContent: 'Get facts from Claude' }), el('p', { textContent: 'Copy the format and paste it into Claude. Then copy the whole reply and paste it below.' }), copy, el('label', { textContent: "Paste Claude's reply" }, paste), note, fill);
+}
+function factList(s, n) {
   const list = el('ol', { className: 'facts' }), status = el('p', { className: 'lock', role: 'status', textContent: 'Saved on this phone as you type.' });
   const stored = () => { status.textContent = save() ? 'Saved on this phone.' : "Not saved! This phone is blocking storage. Copy your notes somewhere safe." };
   const store = () => { n.facts = [...list.querySelectorAll('textarea')].flatMap(t => t.value.split('\n')).map(t => t.trim()).filter(Boolean); stored() };
+  let extra = false;
   const row = text => { const t = el('textarea', { value: text, rows: 2, ariaLabel: 'Fact', oninput: () => {
     if (t.value.includes('\n')) {   // return moves to the next box, and a pasted list fills the empty ones
-      const [first, ...rest] = t.value.split('\n'); t.value = first; let at = t.parentNode;
-      for (const line of rest.filter(x => x.trim())) { do at = at.nextSibling; while (at && at.firstChild.value.trim()); if (!at) list.append(at = row('')); at.firstChild.value = line }
+      const [first, ...rest] = t.value.split('\n'); t.value = first; let at = t.parentNode; extra = false;
+      for (const line of rest.filter(x => x.trim())) { do at = at.nextSibling; while (at && at.firstChild.value.trim()); if (!at) { at = list.lastChild; extra = true; break } at.firstChild.value = line }
       const next = [...list.children].slice([...list.children].indexOf(at) + (rest.at(-1).trim() ? 0 : 1)).find(li => li === at || !li.firstChild.value.trim()); (next || at).firstChild.focus();
     }
-    store();
+    store(); if (extra) { status.textContent += ` Only ${FACTS} facts fit, so the rest of that list was left out.`; extra = false }
   } }); return el('li', {}, t) };
   const have = facts(n); list.append(...have.concat(Array(Math.max(0, FACTS - have.length)).fill('')).map(row));
-  return el('div', {}, el('h3', { textContent: 'My facts' }), el('p', { className: 'lock', textContent: `Up to ${FACTS}, one in each box.` }), list,
+  return el('div', {}, el('h3', { textContent: 'My facts' }), el('p', { className: 'lock', textContent: `${FACTS} facts, one in each box.` }), claudeFacts(s, n), list,
     el('label', { textContent: 'One fake fact' }, el('small', { textContent: `Make it sound real. ${PEOPLE[other()]} has to spot it later.` }), el('textarea', { id: 'fake', rows: 2, value: n.fake || '', oninput: e => { n.fake = e.target.value.replace(/\s+/g, ' ').trim(); stored() } })), status);
 }
 function open(s, edit) {
@@ -123,7 +158,7 @@ function open(s, edit) {
   if (mine(s) && (edit || !data.visited[s.id] || !told(s, data.notes[s.id]).length)) {
     const n = data.notes[s.id] ||= {};
     const field = (key, label, tag) => el('label', { textContent: label }, el(tag, { id: 'f-' + key, value: n[key] || '', rows: 4, oninput: e => { n[key] = e.target.value; save() } }));
-    box.append(factList(n), el('details', { className: 'peek' }, el('summary', { textContent: 'Extra question, no points' }), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input')));
+    box.append(factList(s, n), el('details', { className: 'peek' }, el('summary', { textContent: 'Extra question, no points' }), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input')));
   }
   box.append(el('button', { className: 'main' + (data.visited[s.id] ? ' done' : ''), textContent: data.visited[s.id] ? 'Undo: not here yet' : "We're here!", onclick: () => { data.visited[s.id] = !data.visited[s.id]; save(); refresh(); open(s) } }));
   $('body').replaceChildren(...parts, box); if (!$('sheet').open) $('sheet').showModal(); $('sheet').scrollTop = 0;

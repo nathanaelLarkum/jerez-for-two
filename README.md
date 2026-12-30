@@ -3,7 +3,7 @@
 A day out as a game. Two people share one walk around Jerez de la Frontera, and each secretly leads half of it.
 
 - Pick your name. You see your own stops and route; the other person's are mystery stops.
-- List up to 10 facts and one fake, and add a quiz question to each stop you lead.
+- List 4 facts and one fake, and add a quiz question to each stop you lead.
 - Tap "We're here!" on arrival to reveal a stop and unlock its quiz questions.
 - Colour hunt: photograph 9 things in your secret colour and guess the other person's. Swap codes at the end to reveal both.
 - Scavenger hunt: tick off what you spot. The carved date goes to whoever finds the oldest.
