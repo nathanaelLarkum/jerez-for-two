@@ -2,7 +2,8 @@
 const PEOPLE = { nathanael: 'Nathanael', bruna: 'Bruna' };
 
 // Colour hunt: each person gets one of these at random. [name, background, text on top]
-const COLOURS = [['Baby blue', '#b5daf5', '#14213d'], ['Sky blue', '#56b4ec', '#14213d'], ['Turquoise', '#2cc4c0', '#14213d'], ['Teal', '#0f6f7a', '#fff'], ['Cobalt', '#1f55c4', '#fff'], ['Denim', '#4a6c93', '#fff'], ['Indigo', '#4a3aa8', '#fff'], ['Navy', '#14234d', '#fff']];
+const COLOURS = [['Baby blue', '#b5daf5', '#14213d'], ['Sky blue', '#56b4ec', '#14213d'], ['Turquoise', '#2cc4c0', '#14213d'], ['Teal', '#0f6f7a', '#fff'], ['Cobalt', '#1f55c4', '#fff'], ['Denim', '#4a6c93', '#fff'], ['Indigo', '#4a3aa8', '#fff'], ['Navy', '#14234d', '#fff'],
+  ['Red', '#c62f3b', '#fff'], ['Orange', '#f0892b', '#14213d'], ['Yellow', '#f5cb45', '#14213d'], ['Pink', '#f2a0bd', '#14213d']];
 
 // How many fact boxes each stop has. There is one more box for a fake fact.
 const FACTS = 10;
