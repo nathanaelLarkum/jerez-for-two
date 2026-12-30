@@ -11,17 +11,20 @@
 <link rel="apple-touch-icon" href="icons/180.png">
 <link rel="icon" href="icons/192.png">
 <link rel="stylesheet" href="leaflet.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="theme.css">
 </head>
 <body>
 <section id="pick"><h1>Who's walking?</h1><p>You each lead three stops. The other one's stay secret until you arrive.</p><div id="who"></div><small>Add this page to your home screen before you write any notes.</small></section>
 <div id="app" hidden>
-  <header><strong id="hello"></strong><button id="switch">Switch</button></header>
+  <header><strong id="hello"></strong><span><button id="update">Check for updates</button><button id="switch">Switch</button></span></header>
   <section id="tab-map"><div id="map"></div><button id="locate">Where am I?</button></section>
-  <section id="tab-stops" hidden><h2>The day</h2><ol id="list"></ol>
+  <section id="tab-stops" hidden><h2>The day</h2><p>Before the trip, open each stop you lead. Write up to 10 facts, plus one fake to slip in. They are your notes when you get there, and the quiz on the train home.</p><ol id="list"></ol>
     <details><summary>Map and photo credits</summary><p>Map: Instituto Geográfico Nacional de España (CC BY 4.0, scne.es). Route: FOSSGIS / OSRM, © OpenStreetMap contributors. Photos from Wikimedia Commons, cropped: <span id="credits"></span></p></details></section>
   <section id="tab-quiz" hidden></section>
-  <nav><button data-tab="map">Map</button><button data-tab="stops">Stops</button><button data-tab="quiz">Quiz</button></nav>
+  <section id="tab-colour" hidden></section>
+  <section id="tab-hunt" hidden></section>
+  <section id="tab-score" hidden></section>
+  <nav><button data-tab="map">Map</button><button data-tab="stops">Stops</button><button data-tab="quiz">Quiz</button><button data-tab="colour">Colour</button><button data-tab="hunt">Hunt</button><button data-tab="score">Score</button></nav>
 </div>
 <dialog id="sheet"><button id="close" aria-label="Close">×</button><div id="body"></div></dialog>
 <script src="leaflet.js"></script><script src="data.js"></script><script src="app.js"></script>

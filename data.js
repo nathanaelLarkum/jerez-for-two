@@ -1,6 +1,25 @@
 // Everything about the day lives here. Change this file to make the app about another trip.
 const PEOPLE = { nathanael: 'Nathanael', bruna: 'Bruna' };
 
+// Colour hunt: each person gets one of these at random. [name, background, text on top]
+const COLOURS = [['Baby blue', '#b5daf5', '#14213d'], ['Sky blue', '#56b4ec', '#14213d'], ['Turquoise', '#2cc4c0', '#14213d'], ['Teal', '#0f6f7a', '#fff'], ['Cobalt', '#1f55c4', '#fff'], ['Denim', '#4a6c93', '#fff'], ['Indigo', '#4a3aa8', '#fff'], ['Navy', '#14234d', '#fff']];
+
+// How many fact boxes each stop has. There is one more box for a fake fact.
+const FACTS = 10;
+
+// Points outside the scavenger hunt. first: extra for a right guess that was never changed.
+// quiz: the most the quiz can earn, shared out by how many answers were right. perStop: how many facts from each stop go in the quiz.
+const POINTS = { photo: 1, guess: 6, first: 3, quiz: 18, perStop: 3 };
+
+// Scavenger hunt: [heading, points each, { id: item }]. The item called 'date' gets a year box, and the oldest year wins its points.
+const HUNT = [
+  ['Easy', 1, { orange: 'An orange tree with fruit on it', tiles: 'A painted tile picture on a wall', horse: 'A horse, real or not', barrel: 'A sherry barrel', party: "Someone in a party hat or New Year's glasses" }],
+  ['Trickier', 2, { knocker: 'A door knocker shaped like a hand or an animal', pepe: 'The Tío Pepe bottle wearing a hat and jacket (the logo of a Jerez sherry, on signs and in bars)', guitar: 'A guitar, or someone clapping flamenco', date: 'A date carved in stone', bell: 'A bell you can actually see' }],
+  ['Hard', 3, { stork: 'A stork, or its big nest of sticks up high', venencia: 'A venencia: the small cup on a long handle used to pour sherry from the barrel' }],
+  ['Little extras', 1, { spanish: 'Order something in Spanish, start to finish', feliz: 'Say "¡Feliz año!" to a stranger and get one back', taste: "Eat or drink something you've never tried", pose: "Copy a statue's pose and get a photo of it" }],
+];
+const RULES = ['You each play on your own phone.', 'The first to see an item gets the points.', "You can't both use the same object. If one of you gets the first horse, the other needs a different horse.", "Little extras aren't a race. You can both get them.", 'For the carved date, you each enter the oldest year you find. Only the oldest one scores.', 'Stop when you reach San Miguel, your last stop.', 'Your points stay hidden until the big reveal on the train home, when the colour hunt and quiz are added.', 'Whoever has fewest points overall makes the drinks at midnight.'];
+
 // lead: 'nathanael', 'bruna' or 'both'. Only the lead sees a stop before you get there.
 // tell: facts for the guide to pass on. quiz: [question, right answer, wrong, wrong].
 // legLead: who can see the walk TO this stop.

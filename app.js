@@ -1,7 +1,7 @@
 // Saved on this phone only, one record per person.
 const $ = id => document.getElementById(id);
 const read = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } };
-const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } };
 let me, data, map, pins;
 
 const other = () => Object.keys(PEOPLE).find(p => p !== me);
@@ -17,13 +17,30 @@ $('switch').onclick = () => { write('jerez-user', null); $('app').hidden = true;
 function start(id) {
   me = id; write('jerez-user', id);
   data = Object.assign({ visited: {}, notes: {}, answers: {}, marks: {} }, read('jerez-' + id));
+  if (!COLOURS.some(c => c[0] === data.colour)) { data.colour = COLOURS[Math.floor(Math.random() * COLOURS.length)][0]; data.photos = 0; save() }
+  data.photos = Math.min(PHOTOS, data.photos); data.changes ||= 0; picked = null;
+  data.hunt = Object.assign({ ticks: {}, year: '' }, data.hunt); data.final ||= {}; data.asked ||= {};
   $('pick').hidden = true; $('app').hidden = false; $('hello').textContent = 'Hi, ' + PEOPLE[id];
-  tab('map');
+  tab('stops');
+  navigator.storage?.persist?.().catch(() => {});   // ask the phone not to clear the notes
 }
+// Home screen apps can stay open on an old version for days. This fetches the newest one. Notes are not touched.
+$('update').onclick = async () => {
+  const b = $('update'); b.disabled = true; b.textContent = 'Checking...';
+  try {
+    const r = await fetch('manifest.webmanifest?fresh=' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout(10000) }); if (!r.ok) throw 0;
+    await Promise.all(['./', 'style.css', 'app.js', 'data.js'].map(f => fetch(f, { cache: 'reload' })));
+    try { sessionStorage.setItem('jerez-updated', '1') } catch {}
+    location.reload();
+  } catch { say('No signal') }
+};
+function say(text) { const b = $('update'); b.disabled = false; b.textContent = text; setTimeout(() => b.textContent = 'Check for updates', 4000) }
+try { if (sessionStorage.getItem('jerez-updated')) { sessionStorage.removeItem('jerez-updated'); say('Up to date ✓') } } catch {}
+
 function tab(name) {
-  for (const t of ['map', 'stops', 'quiz']) $('tab-' + t).hidden = t !== name;
+  for (const t of ['map', 'stops', 'quiz', 'colour', 'hunt', 'score']) $('tab-' + t).hidden = t !== name;
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
-  if (name === 'map') drawMap(); if (name === 'stops') drawStops(); if (name === 'quiz') drawQuiz();
+  if (name === 'map') drawMap(); if (name === 'stops') drawStops(); if (name === 'quiz') drawQuiz(); if (name === 'colour') drawColour(); if (name === 'hunt') drawHunt(); if (name === 'score') drawScore();
 }
 document.querySelector('nav').onclick = e => e.target.dataset.tab && tab(e.target.dataset.tab);
 
@@ -45,7 +62,7 @@ function makeMap() {
   map.on('zoomend', swap); map.fitBounds(L.latLngBounds(route), { padding: [30, 50] }); swap();
   pins = L.layerGroup().addTo(map);
   let dot;
-  map.on('locationfound', e => { if (!dot) dot = L.circleMarker(e.latlng, { radius: 9, color: '#fff', weight: 3, fillColor: '#1a7cff', fillOpacity: 1 }).addTo(map); dot.setLatLng(e.latlng); $('locate').textContent = wide.contains(e.latlng) ? 'Where am I?' : 'You are outside this map' });
+  map.on('locationfound', e => { if (!dot) dot = L.circleMarker(e.latlng, { radius: 9, color: '#fff', weight: 3, fillColor: '#f2b632', fillOpacity: 1 }).addTo(map); dot.setLatLng(e.latlng); $('locate').textContent = wide.contains(e.latlng) ? 'Where am I?' : 'You are outside this map' });
   map.on('locationerror', () => $('locate').textContent = 'Location is off');
   $('locate').onclick = () => map.locate({ watch: true, enableHighAccuracy: true });
 }
@@ -59,7 +76,7 @@ function drawMap() {
   STOPS.forEach((s, i) => {
     if (!known(s)) return;
     const label = { station: 'S', lunch: 'L' }[s.id] || i;
-    L.marker(s.at, { alt: s.name, icon: L.divIcon({ className: 'pin', iconSize: [44, 54], iconAnchor: [22, 53], html: `<svg viewBox="0 0 44 54"><path d="M22 53C16 42 3 34 3 21a19 19 0 0 1 38 0c0 13-13 21-19 32z" fill="${mine(s) ? '#c2273a' : '#123c8c'}" stroke="#fff" stroke-width="2.5"/><text x="22" y="28" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">${label}</text></svg>` }) })
+    L.marker(s.at, { alt: s.name, icon: L.divIcon({ className: 'pin', iconSize: [44, 54], iconAnchor: [22, 53], html: `<svg viewBox="0 0 44 54"><path d="M22 53C16 42 3 34 3 21a19 19 0 0 1 38 0c0 13-13 21-19 32z" fill="${mine(s) ? '#123c8c' : '#a9c8f7'}" stroke="#fff" stroke-width="2.5"/><text x="22" y="28" text-anchor="middle" font-size="19" font-weight="700" fill="${mine(s) ? '#fff' : '#14284f'}">${label}</text></svg>` }) })
       .addTo(pins).on('click', () => open(s));
   });
 }
@@ -67,26 +84,46 @@ function drawMap() {
 // ---- list of stops ----
 function drawStops() {
   $('list').replaceChildren(...STOPS.map(s => {
-    const who = s.lead === 'both' ? 'Together' : mine(s) ? 'You lead' : PEOPLE[s.lead] + ' leads';
+    const count = mine(s) && facts(data.notes[s.id]).length, who = s.lead === 'both' ? 'Together' : mine(s) ? `You lead, ${count} of ${FACTS} facts${data.notes[s.id]?.fake ? ' and a fake' : ', no fake yet'}` : PEOPLE[s.lead] + ' leads';
     const pic = known(s) ? el('img', { src: `img/${s.id}1.jpg`, alt: '' }) : el('span', { className: 'q', textContent: '?' });
     return el('li', {}, el('button', { onclick: () => open(s) }, el('time', { textContent: s.time }), el('span', {}, el('strong', { textContent: (known(s) ? s.name : 'Mystery stop') + (data.visited[s.id] ? ' ✓' : '') }), el('small', { textContent: who + '. ' + s.walk })), pic));
   }));
 }
 
 // ---- one stop ----
-function open(s) {
+const facts = n => n?.facts || (n?.text || '').split('\n').map(t => t.trim()).filter(Boolean);   // older notes were one block of text
+const told = (s, n) => order([...facts(n), ...(n?.fake ? [n.fake] : [])], s.id);   // the facts with the fake mixed in
+function factList(n) {
+  const list = el('ol', { className: 'facts' }), status = el('p', { className: 'lock', role: 'status', textContent: 'Saved on this phone as you type.' });
+  const stored = () => { status.textContent = save() ? 'Saved on this phone.' : "Not saved! This phone is blocking storage. Copy your notes somewhere safe." };
+  const store = () => { n.facts = [...list.querySelectorAll('textarea')].flatMap(t => t.value.split('\n')).map(t => t.trim()).filter(Boolean); stored() };
+  const row = text => { const t = el('textarea', { value: text, rows: 2, ariaLabel: 'Fact', oninput: () => {
+    if (t.value.includes('\n')) {   // return moves to the next box, and a pasted list fills the empty ones
+      const [first, ...rest] = t.value.split('\n'); t.value = first; let at = t.parentNode;
+      for (const line of rest.filter(x => x.trim())) { do at = at.nextSibling; while (at && at.firstChild.value.trim()); if (!at) list.append(at = row('')); at.firstChild.value = line }
+      const next = [...list.children].slice([...list.children].indexOf(at) + (rest.at(-1).trim() ? 0 : 1)).find(li => li === at || !li.firstChild.value.trim()); (next || at).firstChild.focus();
+    }
+    store();
+  } }); return el('li', {}, t) };
+  const have = facts(n); list.append(...have.concat(Array(Math.max(0, FACTS - have.length)).fill('')).map(row));
+  return el('div', {}, el('h3', { textContent: 'My facts' }), el('p', { className: 'lock', textContent: `Up to ${FACTS}, one in each box.` }), list,
+    el('label', { textContent: 'One fake fact' }, el('small', { textContent: `Make it sound real. ${PEOPLE[other()]} has to spot it later.` }), el('textarea', { id: 'fake', rows: 2, value: n.fake || '', oninput: e => { n.fake = e.target.value.replace(/\s+/g, ' ').trim(); stored() } })), status);
+}
+function open(s, edit) {
   const box = el('div', { className: 'in' }), secret = s.lead === other(), parts = [];
   if (known(s)) parts.push(el('div', { className: 'pics' }, ...[1, 2].map(n => el('img', { src: `img/${s.id}${n}.jpg`, alt: s.name }))));
   box.append(el('p', { className: 'meta', textContent: `${s.time}, ${s.walk}` }), el('h2', { textContent: known(s) ? s.name : 'Mystery stop' }));
   if (secret) box.append(el('p', { textContent: known(s) ? `Listen to ${PEOPLE[s.lead]}. There are questions about this in the quiz.` : `${PEOPLE[s.lead]} knows the way. Follow, and tap the button when you arrive.` }));
   else {
-    if (mine(s)) box.append(el('p', { innerHTML: '<b>Tell your story here:</b>' }));
+    const own = mine(s) ? told(s, data.notes[s.id]) : [];
+    if (data.visited[s.id] && own.length && !edit) box.append(el('h3', { textContent: 'Your notes' }), el('ul', { className: 'notes' }, ...own.map(t => el('li', { textContent: t }))), el('button', { className: 'opt', id: 'edit', textContent: 'Edit my notes', onclick: () => open(s, true) }));
+    if (mine(s)) box.append(el('h3', { textContent: 'Ready-made facts' }));
     box.append(el('ul', {}, ...s.tell.map(t => el('li', { textContent: t }))));
   }
-  if (mine(s)) {
+  if (mine(s) && (edit || !data.visited[s.id] || !told(s, data.notes[s.id]).length)) {
     const n = data.notes[s.id] ||= {};
     const field = (key, label, tag) => el('label', { textContent: label }, el(tag, { id: 'f-' + key, value: n[key] || '', rows: 4, oninput: e => { n[key] = e.target.value; save() } }));
-    box.append(field('text', 'My notes', 'textarea'), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input'));
+    box.append(factList(n), el('details', { className: 'peek' }, el('summary', { textContent: 'Extra question, no points' }), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input')));
   }
   box.append(el('button', { className: 'main' + (data.visited[s.id] ? ' done' : ''), textContent: data.visited[s.id] ? 'Undo: not here yet' : "We're here!", onclick: () => { data.visited[s.id] = !data.visited[s.id]; save(); refresh(); open(s) } }));
   $('body').replaceChildren(...parts, box); if (!$('sheet').open) $('sheet').showModal(); $('sheet').scrollTop = 0;
@@ -99,8 +136,44 @@ function refresh() { const on = document.querySelector('nav .on'); if (on) tab(o
 // ---- quiz ----
 const order = (list, seed) => [...list].sort((a, b) => hash(a + seed) - hash(b + seed));   // same shuffle every time
 const hash = t => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 9973 };
+// For each stop I lead: spot the fake, then up to three of my facts for me to ask the other person.
+const questions = () => STOPS.filter(mine).flatMap(s => (data.notes[s.id]?.fake && facts(data.notes[s.id]).length ? [{ s, fake: true, key: s.id + '#fake' }] : []).concat(order([...new Set(facts(data.notes[s.id]))], s.id).slice(0, POINTS.perStop).map(fact => ({ s, fact, key: s.id + '|' + fact }))));
+const blankAt = {};   // which word is hidden, if I asked for a different one
+function blank(fact, turn) {   // hide a number if there is one, otherwise a long word
+  const words = [...fact.matchAll(/[\p{L}\p{N}](?:[\p{L}\p{N}'’.,-]*[\p{L}\p{N}])?/gu)]; if (words.length < 3) return;
+  const best = words.filter(w => /\d/.test(w[0]) || w[0].length > 3).sort((a, b) => /\d/.test(b[0]) - /\d/.test(a[0]) || b[0].length - a[0].length);
+  if (!best.length) return;
+  const w = best[turn % best.length]; return { text: fact.slice(0, w.index) + '_____' + fact.slice(w.index + w[0].length), answer: w[0], more: best.length > 1 };
+}
+function spotFake(s, key) {   // shown to the other person on my phone
+  const n = data.notes[s.id], name = PEOPLE[other()], done = data.asked[key];
+  const pick = t => { data.asked[key] = t === n.fake ? 'yes' : 'no'; save(); spotFake(s, key) };
+  $('body').replaceChildren(el('div', { className: 'in' }, el('h2', { textContent: done ? done === 'yes' ? `Well spotted, ${name}!` : `Fooled you, ${name}!` : `${name}, which one is fake?` }), el('p', { className: 'meta', textContent: s.name }),
+    ...told(s, n).map(t => el('button', { className: 'opt' + (done && t === n.fake ? ' no' : ''), disabled: !!done, textContent: done && t === n.fake ? `Fake: ${t}` : t, onclick: () => pick(t) }))));
+  if (!$('sheet').open) $('sheet').showModal(); $('sheet').scrollTop = 0;
+}
 function drawQuiz() {
-  const name = PEOPLE[other()], out = [el('h2', { textContent: `Were you listening to ${name}?` })];
+  const name = PEOPLE[other()], list = questions(), locked = !!data.final.ready, wasOpen = $('extra')?.open;
+  const out = [el('h2', { textContent: `Quiz ${name}` }), el('p', { textContent: `On the train home, start each stop by handing ${name} your phone to spot the fake. Then read out the questions, say "blank" for the gap and tap how ${name} did. Getting them all right earns ${POINTS.quiz} points.` })];
+  for (const s of STOPS.filter(mine)) {
+    const fake = list.find(q => q.s === s && q.fake), qs = list.filter(q => q.s === s && !q.fake); out.push(el('h3', { textContent: s.name }));
+    if (qs.length < POINTS.perStop) out.push(el('p', { className: 'lock', textContent: `${qs.length} of ${POINTS.perStop} facts. Add more under Stops to give ${name} more questions.` }));
+    if (fake) {
+      const a = data.asked[fake.key];
+      out.push(el('button', { className: a ? 'opt ' + a : 'main', disabled: locked && !a, textContent: a ? `Fake fact: ${name} ${a === 'yes' ? 'spotted it' : 'was fooled'}` : `Hand ${name} your phone: spot the fake`, onclick: () => spotFake(s, fake.key) }));
+      if (!a) { if (qs.length) out.push(el('p', { className: 'lock', textContent: `${qs.length} ${qs.length === 1 ? 'question appears' : 'questions appear'} after that, so they don't give the fake away.` })); continue }
+    }
+    for (const { fact, key } of qs) {
+      const b = blank(fact, blankAt[key] || 0), mark = (v, text) => el('button', { className: 'opt' + (data.asked[key] === v ? v === 'yes' ? ' yes' : ' no' : ''), textContent: text, disabled: locked, onclick: () => { data.asked[key] = v; save(); drawQuiz() } });
+      out.push(el('div', { className: 'ask fact' }, el('b', { textContent: b ? b.text : `Ask a question about: ${fact}` }), ...(b ? [el('p', { textContent: `Answer: ${b.answer}` })] : []),
+        el('div', { className: 'choices' }, mark('yes', `${name} got it`), mark('no', `${name} missed it`)), ...(b?.more ? [el('button', { className: 'swap', textContent: 'Hide a different word', onclick: () => { blankAt[key] = (blankAt[key] || 0) + 1; drawQuiz() } })] : [])));
+    }
+  }
+  out.push(el('details', { id: 'extra', className: 'peek', open: !!wasOpen }, el('summary', { textContent: 'Extra questions, no points' }), ...extras()));
+  $('tab-quiz').replaceChildren(...out);
+}
+function extras() {   // the ready-made questions, plus any I wrote myself
+  const name = PEOPLE[other()], out = [el('h3', { textContent: `Were you listening to ${name}?` })];
   const theirs = STOPS.filter(s => s.lead === other()), total = theirs.flatMap(s => s.quiz).length;
   const right = theirs.flatMap(s => s.quiz.filter((q, i) => data.answers[s.id + i] === q[1])).length;
   out.push(el('p', { className: 'score', textContent: `${right} out of ${total}` }));
@@ -119,7 +192,127 @@ function drawQuiz() {
     const n = data.notes[s.id], mark = (v, text) => el('button', { className: 'opt' + (data.marks[s.id] === v ? v === 'yes' ? ' yes' : ' no' : ''), textContent: text, onclick: () => { data.marks[s.id] = v; save(); drawQuiz() } });
     out.push(el('div', { className: 'ask' }, el('b', { textContent: n.ask }), el('details', {}, el('summary', { textContent: 'Show the answer' }), n.answer || 'No answer written'), mark('yes', `${name} got it`), mark('no', `${name} missed it`)));
   }
-  $('tab-quiz').replaceChildren(...out);
+  return out;
+}
+
+// ---- colour hunt ----
+const PHOTOS = 9, CHANGES = 3;
+let picked;   // tapped in the guess list but not confirmed yet
+// The phones never talk to each other. The code carries one person's colour, guess and photo count to the other phone.
+// Codes go up in steps of 11, so a mistyped digit is always caught.
+const colourAt = name => COLOURS.findIndex(c => c[0] === name);
+const codeFor = (who, { colour, guess, first, photos }) => String(10000 + 11 * ((((Object.keys(PEOPLE).indexOf(who) * COLOURS.length + colourAt(colour)) * COLOURS.length + colourAt(guess)) * 2 + first) * (PHOTOS + 1) + photos));
+const myHunt = () => ({ colour: data.colour, guess: data.guess, first: data.changes ? 0 : 1, photos: data.photos });
+const guessPoints = (from, colour) => from.guess === colour ? POINTS.guess + (from.first ? POINTS.first : 0) : 0;
+function readCode(who, code) {
+  for (const [colour] of COLOURS) for (const [guess] of COLOURS) for (const first of [0, 1]) for (let photos = 0; photos <= PHOTOS; photos++) {
+    const found = { colour, guess, first, photos }; if (codeFor(who, found) === code) return found;
+  }
+}
+function swapCodes(code, readTheirs, found, back) {
+  const them = PEOPLE[other()], wrong = el('p', { className: 'lock', role: 'status' });
+  const input = el('input', { className: 'entry', inputMode: 'numeric', maxLength: code.length, autocomplete: 'off', oninput: () => {
+    wrong.textContent = ''; if (input.value.length < code.length) return;
+    const theirs = readTheirs(input.value);
+    if (theirs) { input.blur(); found(theirs) } else wrong.textContent = input.value === code ? `That's your own code. Type ${them}'s.` : `That isn't ${them}'s code. Check the numbers.`;
+  } });
+  return [el('p', { className: 'code' }, el('span', { textContent: 'Your code' }), el('strong', { textContent: code })),
+    el('label', { textContent: `Type ${them}'s code` }, input), wrong, el('button', { className: 'main done', textContent: 'Not yet, go back', onclick: back })];
+}
+function swatch(colour, className, ...kids) {
+  const [, back, ink] = COLOURS.find(c => c[0] === colour), s = el('div', { className: 'swatch ' + className }, ...kids);
+  s.style.background = back; s.style.color = ink; return s;
+}
+function drawColour() {
+  const n = data.photos, them = PEOPLE[other()], left = CHANGES - data.changes;
+  const set = changes => { Object.assign(data, changes); save(); drawColour() };
+  const show = (...parts) => $('tab-colour').replaceChildren(...parts);
+  const result = (who, colour, photos, ...more) => swatch(colour, 'result', el('span', { textContent: `${who}'s secret colour was` }), el('strong', { textContent: colour }), el('span', { textContent: `${photos} out of ${PHOTOS} photos` }), ...more);
+
+  if (data.theirs) return show(   // both have revealed
+    el('h2', { textContent: data.guess === data.theirs.colour ? `You guessed it! ${guessPoints(myHunt(), data.theirs.colour)} points.` : `Not quite. You guessed ${data.guess}.` }),
+    result(them, data.theirs.colour, data.theirs.photos), result(PEOPLE[me], data.colour, n, el('span', { textContent: data.theirs.guess === data.colour ? `${them} guessed it! ${guessPoints(data.theirs, data.colour)} points.` : `${them} guessed ${data.theirs.guess}.` })));
+
+  if (data.ready) {   // I have revealed, waiting for the other code
+    return show(el('h2', { textContent: 'Ready to reveal' }), el('p', { textContent: `Your guess is ${data.guess}. Swap codes with ${them} to see both colours.` }),
+      ...swapCodes(codeFor(me, myHunt()), code => readCode(other(), code), theirs => set({ theirs }), () => set({ ready: false })));
+  }
+
+  const guess = el('details', { className: 'peek', open: !!picked }, el('summary', { textContent: data.guess ? `My guess for ${them}: ${data.guess}` : `Guess ${them}'s colour` }));
+  if (data.guess && !left) guess.append(el('p', { className: 'lock', textContent: 'No changes left. This is your final guess.' }));
+  else {
+    if (data.guess) guess.append(el('p', { className: 'lock', textContent: `You can change your mind ${left} more ${left === 1 ? 'time' : 'times'}.${data.changes ? '' : ` Never changing it earns ${POINTS.first} extra points if you're right.`}` }));
+    guess.append(el('div', { className: 'choices' }, ...COLOURS.map(([c]) => { const b = el('button', { className: 'opt', textContent: c, onclick: () => { picked = c === data.guess ? null : c; drawColour(); $('tab-colour').querySelectorAll('.peek')[1].open = true } }); b.prepend(swatch(c, 'dot')); b.setAttribute('aria-pressed', c === (picked || data.guess)); return b })));
+    if (picked) guess.append(el('button', { className: 'main', id: 'confirm', textContent: data.guess ? `Change my guess to ${picked}` : `Guess ${picked}`, onclick: () => { const c = picked; picked = null; set({ guess: c, changes: data.changes + (data.guess ? 1 : 0) }) } }));
+  }
+  show(el('h2', { textContent: 'Secret colour hunt' }),
+    el('p', { textContent: `Photograph ${PHOTOS} things in your secret colour. Don't let ${them} see it.` }),
+    el('details', { className: 'peek' }, el('summary', { textContent: 'Peek at my colour' }), swatch(data.colour, '', el('strong', { textContent: data.colour }))),
+    guess,
+    el('button', { className: 'tally', style: `--n:${n}`, disabled: n >= PHOTOS, onclick: () => set({ photos: n + 1 }) }, el('strong', { textContent: `${n} / ${PHOTOS}` }), el('span', { textContent: n >= PHOTOS ? `All ${PHOTOS} found!` : 'Tap after each photo' })),
+    el('button', { className: 'opt', textContent: 'Undo one', disabled: !n, onclick: () => set({ photos: n - 1 }) }),
+    el('button', { className: 'main', id: 'reveal', disabled: !data.guess, textContent: data.guess ? 'Reveal colours' : `Guess ${them}'s colour before you reveal`, onclick: () => { picked = null; set({ ready: true }) } }));
+}
+
+// ---- scavenger hunt ----
+const FIRST = 1000, LAST = 2026;   // years the date box accepts
+const yearOf = text => /^\d{4}$/.test(text) && +text >= FIRST && +text <= LAST ? +text : 0;   // 0 means no date
+const ticked = () => HUNT.flatMap(([, points, items]) => Object.keys(items).map(id => id !== 'date' && data.hunt.ticks[id] ? points : 0)).reduce((a, b) => a + b, 0);
+const huntMax = HUNT.reduce((sum, [, points, items]) => sum + points * Object.keys(items).length, 0);
+const datePoints = HUNT.find(([, , items]) => items.date)[1];
+function drawHunt() {
+  const h = data.hunt, show = (...parts) => $('tab-hunt').replaceChildren(...parts);
+  const set = changes => { Object.assign(h, changes); save(); drawHunt(); $('tab-hunt').scrollTop = 0 };
+  if (h.done) return show(el('h2', { textContent: 'Hunt finished' }), el('p', { textContent: 'Your points are saved and hidden. The Score tab shows what to do on the train home.' }),
+    el('button', { className: 'main', textContent: 'Go to Score', onclick: () => tab('score') }),
+    el('button', { className: 'main done', textContent: 'Not finished, go back', disabled: !!data.final.ready, onclick: () => set({ done: false }) }));
+
+  const box = (id, text) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', checked: !!h.ticks[id], onchange: e => { h.ticks[id] = e.target.checked; save() } }), el('span', { textContent: text }));
+  const date = text => {
+    const note = el('small', { role: 'status' }), check = () => note.textContent = h.year && !yearOf(h.year) ? `Enter a year from ${FIRST} to ${LAST}.` : '';
+    const field = el('label', { className: 'date' }, `${text}. Oldest one wins.`, el('input', { inputMode: 'numeric', maxLength: 4, placeholder: 'Year', autocomplete: 'off', value: h.year, oninput: e => { h.year = e.target.value.trim(); save(); note.textContent = '' }, onchange: check }), note);
+    check(); return field;
+  };
+  show(el('h2', { textContent: 'Scavenger hunt' }),
+    el('details', { className: 'peek' }, el('summary', { textContent: 'Rules' }), el('ul', {}, ...RULES.map(r => el('li', { textContent: r })))),
+    ...HUNT.flatMap(([title, points, items]) => [el('h3', { textContent: `${title}, ${points} ${points === 1 ? 'point' : 'points'} each` }), ...Object.entries(items).map(([id, text]) => id === 'date' ? date(text) : box(id, text))]),
+    el('button', { className: 'main', id: 'finish', textContent: "We're at San Miguel: finish", onclick: () => set({ done: true }) }));
+}
+
+// ---- final score ----
+// This code carries who, hunt points without the date, the year, and the quiz points the OTHER person earned.
+const YEARS = LAST - FIRST + 2;
+const finalCode = (who, hunt, year, quiz) => String(10000000 + 11 * (((Object.keys(PEOPLE).indexOf(who) * 30 + hunt) * YEARS + (year && year - FIRST + 1)) * 20 + quiz));
+function readFinal(who, code) {
+  let n = (code - 10000000) / 11; if (!Number.isInteger(n) || n < 0) return;
+  const quiz = n % 20; n = (n - quiz) / 20; if (quiz > POINTS.quiz) return;
+  const hunt = Math.floor(n / YEARS) - Object.keys(PEOPLE).indexOf(who) * 30, year = n % YEARS && n % YEARS + FIRST - 1;
+  if (hunt >= 0 && hunt < 30) return { hunt, year, quiz };
+}
+function drawScore() {
+  const f = data.final, them = PEOPLE[other()], year = yearOf(data.hunt.year), show = (...parts) => $('tab-score').replaceChildren(...parts);
+  const set = changes => { Object.assign(f, changes); save(); drawScore(); $('tab-score').scrollTop = 0 };
+  const asked = questions(), right = asked.length ? Math.round(asked.filter(q => data.asked[q.key] === 'yes').length / asked.length * POINTS.quiz) : 0, todo = asked.filter(q => !data.asked[q.key]).length;
+
+  if (f.theirs) {
+    const t = f.theirs, oldest = (a, b) => a && (!b || a <= b) ? datePoints : 0;   // the same year scores for both
+    // quiz points cross over: each phone marked the other person's answers
+    const rows = [['Scavenger hunt and extras', ticked(), t.hunt], [`Oldest date (${year || 'none'}, ${t.year || 'none'})`, oldest(year, t.year), oldest(t.year, year)],
+      ['Colour photos', data.photos * POINTS.photo, data.theirs.photos * POINTS.photo], ['Colour guess', guessPoints(myHunt(), data.theirs.colour), guessPoints(data.theirs, data.colour)], ['Quiz', t.quiz, right]];
+    const my = rows.reduce((n, r) => n + r[1], 0), their = rows.reduce((n, r) => n + r[2], 0), line = (tag, cells) => el('tr', {}, ...cells.map(c => el(tag, { textContent: c })));
+    return show(el('h2', { textContent: my === their ? "It's a draw!" : `${my > their ? PEOPLE[me] : them} wins!` }),
+      el('table', {}, el('thead', {}, line('th', ['', PEOPLE[me], them])), el('tbody', {}, ...rows.map(r => line('td', r))), el('tfoot', {}, line('th', ['Total', my, their]))),
+      el('p', { className: 'score', textContent: my === their ? 'Make the midnight drinks together.' : `${my > their ? them : PEOPLE[me]} makes the drinks at midnight.` }));
+  }
+  if (f.ready) return show(el('h2', { textContent: 'The big reveal' }), el('p', { textContent: `Swap codes with ${them} to see who won.` }),
+    ...swapCodes(finalCode(me, ticked(), year, right), code => readFinal(other(), code), theirs => set({ theirs }), () => set({ ready: false })));
+
+  const steps = [['hunt', 'Finish the scavenger hunt', data.hunt.done], ['colour', 'Guess and reveal the colours', !!data.theirs], ['quiz', asked.length ? `Quiz ${them} on your facts${todo ? ` (${todo} left)` : ''}` : `Quiz ${them}: you have no facts yet`, asked.length && !todo]];
+  const ready = steps.every(s => s[2]);
+  show(el('h2', { textContent: 'Final score' }), el('p', { textContent: 'Do these three things, then see who won the day.' }),
+    ...steps.map(([to, text, done]) => el('button', { className: 'opt' + (done ? ' yes' : ''), textContent: (done ? '✓ ' : '') + text, onclick: () => tab(to) })),
+    el('button', { className: 'main', id: 'final', disabled: !ready, textContent: ready ? 'Ready for the big reveal' : 'Finish all three first', onclick: () => set({ ready: true }) }),
+    el('h3', { textContent: 'How points work' }), el('ul', {}, ...[`Scavenger hunt: 1, 2 or 3 points an item, up to ${huntMax}.`, `Colour hunt: ${POINTS.photo} point a photo, ${POINTS.guess} for guessing ${them}'s colour, and ${POINTS.first} more if you never changed your guess. Up to ${PHOTOS * POINTS.photo + POINTS.guess + POINTS.first}.`, `Quiz: up to ${POINTS.quiz}, by the share you get right, so it doesn't matter who wrote more facts.`].map(x => el('li', { textContent: x }))));
 }
 
 $('credits').append(...CREDITS.flatMap(([, by, file]) => [el('a', { href: 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(file.replace(/ /g, '_')), textContent: file }), ` (${by}); `]));
