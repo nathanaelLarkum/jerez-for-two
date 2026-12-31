@@ -14,11 +14,11 @@
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="theme.css">
 </head>
 <body>
-<section id="pick"><h1>Who's walking?</h1><p>You each lead three stops. The other one's stay secret until you arrive.</p><div id="who"></div><small>Add this page to your home screen before you write any notes.</small></section>
+<section id="pick"><h1>Who's walking?</h1><p>You each lead three stops. The other one's stay secret until you arrive.</p><div id="who"></div><small>Your notes follow your name, so you can sign in on any phone.</small></section>
 <div id="app" hidden>
   <header><strong id="hello"></strong><span><button id="update">Check for updates</button><button id="switch">Switch</button></span></header>
   <section id="tab-map"><div id="map"></div><button id="locate">Where am I?</button></section>
-  <section id="tab-stops" hidden><h2>The day</h2><p>Before the trip, open each stop you lead. Write 4 facts, plus one fake to slip in. They are your notes when you get there, and the quiz on the train home.</p><ol id="list"></ol>
+  <section id="tab-stops" hidden><h2>The day</h2><p>Before the trip, open each stop you lead. Write 4 facts, plus one fake to slip in. They are your notes when you get there, and they become the other person's quiz on the train home.</p><p class="lock" id="shared" role="status"></p><ol id="list"></ol>
     <details><summary>Map and photo credits</summary><p>Map: Instituto Geográfico Nacional de España (CC BY 4.0, scne.es), recoloured. Route: FOSSGIS / OSRM, © OpenStreetMap contributors. Photos from Wikimedia Commons, cropped: <span id="credits"></span></p></details></section>
   <section id="tab-quiz" hidden></section>
   <section id="tab-colour" hidden></section>

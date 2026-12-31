@@ -1,11 +1,11 @@
-// Saved on this phone only, one record per person.
+// One record per person, saved on the phone and shared through /api/notes (netlify/functions/notes.mjs).
 const $ = id => document.getElementById(id);
 const read = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } };
-let me, data, map, pins;
+let me, data, map, pins, theirNotes = {};   // theirNotes: the other person's facts, for my quiz
 
 const other = () => Object.keys(PEOPLE).find(p => p !== me);
-const save = () => write('jerez-' + me, data);
+const save = () => { data.saved = Date.now(); const ok = write('jerez-' + me, data); shareSoon(); return ok };
 const mine = s => s.lead === me;
 const known = s => s.lead !== other() || data.visited[s.id];   // may I see this stop?
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
@@ -14,17 +14,54 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 for (const [id, name] of Object.entries(PEOPLE)) $('who').append(el('button', { textContent: name, onclick: () => start(id) }));
 $('switch').onclick = () => { write('jerez-user', null); $('app').hidden = true; $('pick').hidden = false };
 
+function tidy(d) {   // fill in anything missing, without marking the record as changed
+  d = Object.assign({ visited: {}, notes: {}, answers: {}, marks: {} }, d);
+  if (!COLOURS.some(c => c[0] === d.colour)) { d.colour = COLOURS[Math.floor(Math.random() * COLOURS.length)][0]; d.photos = 0 }
+  d.photos = Math.min(PHOTOS, d.photos || 0); d.changes ||= 0;
+  d.hunt = Object.assign({ ticks: {}, year: '' }, d.hunt); d.final ||= {}; d.asked ||= {};
+  for (const n of Object.values(d.notes)) if (facts(n).length > FACTS) n.facts = facts(n).slice(0, FACTS);   // the limit used to be 10
+  return d;
+}
 function start(id) {
-  me = id; write('jerez-user', id);
-  data = Object.assign({ visited: {}, notes: {}, answers: {}, marks: {} }, read('jerez-' + id));
-  if (!COLOURS.some(c => c[0] === data.colour)) { data.colour = COLOURS[Math.floor(Math.random() * COLOURS.length)][0]; data.photos = 0; save() }
-  data.photos = Math.min(PHOTOS, data.photos); data.changes ||= 0; picked = null;
-  data.hunt = Object.assign({ ticks: {}, year: '' }, data.hunt); data.final ||= {}; data.asked ||= {};
-  for (const n of Object.values(data.notes)) if (facts(n).length > FACTS) { n.facts = facts(n).slice(0, FACTS); save() }   // the limit used to be 10
+  me = id; write('jerez-user', id); picked = null; shared = null;
+  data = tidy(read('jerez-' + id)); write('jerez-' + id, data); theirNotes = read('jerez-from-' + other()) || {};
   $('pick').hidden = true; $('app').hidden = false; $('hello').textContent = 'Hi, ' + PEOPLE[id];
-  tab('stops');
+  tab('stops'); share();
   navigator.storage?.persist?.().catch(() => {});   // ask the phone not to clear the notes
 }
+
+// ---- sharing ----
+let shared = null, sharing = false, again = false, timer;   // shared: null not tried yet, true up to date, false could not reach the site
+const shareText = () => shared ? 'Saved and shared ✓' : shared === false ? "Saved on this phone. Not shared yet: it will keep trying." : 'Sharing...';
+const showShared = () => { $('shared').textContent = shareText(); const s = $('fact-status'); if (s && !s.dataset.keep) s.textContent = shareText() };
+const shareSoon = () => { shared = null; clearTimeout(timer); timer = setTimeout(share, 1200) };
+const typing = () => $('sheet').open || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'checkbox';
+async function share() {
+  if (!me || $('app').hidden) return;
+  if (sharing) { again = true; return }
+  sharing = true; clearTimeout(timer); showShared();
+  const who = me, sent = data.saved;
+  try {
+    const r = await fetch('/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ who, record: data }), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw 0;
+    const got = await r.json();
+    if (who === me) {
+      if (data.saved !== sent) again = true;
+      else {
+        shared = true; let changed = JSON.stringify(got.theirNotes) !== JSON.stringify(theirNotes);
+        theirNotes = got.theirNotes; write('jerez-from-' + other(), theirNotes);
+        if (!typing()) {   // never swap the notes out from under someone who is writing
+          const next = tidy(got.record); if (JSON.stringify(next) !== JSON.stringify(data)) { if (JSON.stringify(next.notes) !== JSON.stringify(data.notes)) write('jerez-backup-' + me, data); data = next; write('jerez-' + me, data); changed = true }
+          if (changed) refresh();
+        }
+      }
+    }
+  } catch { if (who === me) shared = false }
+  sharing = false; showShared();
+  if (again) { again = false; share() }
+}
+addEventListener('online', share); setInterval(() => document.hidden || share(), 20000);
+document.addEventListener('visibilitychange', share);
 // Home screen apps can stay open on an old version for days. This fetches the newest one. Notes are not touched.
 $('update').onclick = async () => {
   const b = $('update'); b.disabled = true; b.textContent = 'Checking...';
@@ -119,7 +156,7 @@ function claudeFacts(s, n) {
     catch { const t = el('textarea', { value: prompt, rows: 6, readOnly: true, ariaLabel: 'Format to copy' }); copy.replaceWith(t); t.select(); note.textContent = 'Copy the selected text yourself.' }
   } });
   const fill = el('button', { className: 'main', id: 'fill-facts', disabled: true, textContent: facts(n).length || n.fake ? 'Replace my facts with these' : 'Fill in my facts', onclick: () => {
-    const got = readFacts(paste.value); n.facts = got.facts; if (got.fake) n.fake = got.fake; save(); open(s, true); document.querySelector('.facts').scrollIntoView();
+    const got = readFacts(paste.value); n.facts = got.facts; if (got.fake) n.fake = got.fake; n.at = Date.now(); save(); open(s, true); document.querySelector('.facts').scrollIntoView();
   } });
   const paste = el('textarea', { id: 'paste-facts', rows: 4, oninput: () => {
     const got = readFacts(paste.value); fill.disabled = !got.facts.length;
@@ -128,8 +165,8 @@ function claudeFacts(s, n) {
   return el('details', { className: 'peek' }, el('summary', { textContent: 'Get facts from Claude' }), el('p', { textContent: 'Copy the format and paste it into Claude. Then copy the whole reply and paste it below.' }), copy, el('label', { textContent: "Paste Claude's reply" }, paste), note, fill);
 }
 function factList(s, n) {
-  const list = el('ol', { className: 'facts' }), status = el('p', { className: 'lock', role: 'status', textContent: 'Saved on this phone as you type.' });
-  const stored = () => { status.textContent = save() ? 'Saved on this phone.' : "Not saved! This phone is blocking storage. Copy your notes somewhere safe." };
+  const list = el('ol', { className: 'facts' }), status = el('p', { className: 'lock', id: 'fact-status', role: 'status', textContent: shareText() });
+  const stored = () => { n.at = Date.now(); const ok = save(); if (ok) delete status.dataset.keep; else status.dataset.keep = 1; status.textContent = ok ? shareText() : "This phone is blocking storage. Keep this page open until your notes are shared." };
   const store = () => { n.facts = [...list.querySelectorAll('textarea')].flatMap(t => t.value.split('\n')).map(t => t.trim()).filter(Boolean); stored() };
   let extra = false;
   const row = text => { const t = el('textarea', { value: text, rows: 2, ariaLabel: 'Fact', oninput: () => {
@@ -144,7 +181,7 @@ function factList(s, n) {
   return el('div', {}, el('h3', { textContent: 'My facts' }), el('p', { className: 'lock', textContent: `${FACTS} facts, one in each box.` }), claudeFacts(s, n), list,
     el('label', { textContent: 'One fake fact' }, el('small', { textContent: `Make it sound real. ${PEOPLE[other()]} has to spot it later.` }), el('textarea', { id: 'fake', rows: 2, value: n.fake || '', oninput: e => { n.fake = e.target.value.replace(/\s+/g, ' ').trim(); stored() } })), status,
     el('button', { className: 'main', id: 'save-notes', textContent: 'Save my notes', onclick: () => {
-      if (!told(s, n).length) status.textContent = 'Write a fact first.'; else if (save()) open(s); else stored();
+      if (!told(s, n).length) status.textContent = 'Write a fact first.'; else if (save()) { share(); open(s) } else stored();
     } }));
 }
 function open(s, edit) {
@@ -160,7 +197,7 @@ function open(s, edit) {
   }
   if (mine(s) && (edit || !told(s, data.notes[s.id]).length)) {
     const n = data.notes[s.id] ||= {};
-    const field = (key, label, tag) => el('label', { textContent: label }, el(tag, { id: 'f-' + key, value: n[key] || '', rows: 4, oninput: e => { n[key] = e.target.value; save() } }));
+    const field = (key, label, tag) => el('label', { textContent: label }, el(tag, { id: 'f-' + key, value: n[key] || '', rows: 4, oninput: e => { n[key] = e.target.value; n.at = Date.now(); save() } }));
     box.append(factList(s, n), el('details', { className: 'peek' }, el('summary', { textContent: 'Extra question, no points' }), field('ask', `My own quiz question for ${PEOPLE[other()]}`, 'input'), field('answer', 'The answer', 'input')));
   }
   box.append(el('button', { className: 'main' + (data.visited[s.id] ? ' done' : ''), textContent: data.visited[s.id] ? 'Undo: not here yet' : "We're here!", onclick: () => { data.visited[s.id] = !data.visited[s.id]; save(); refresh(); open(s) } }));
@@ -174,41 +211,61 @@ function refresh() { const on = document.querySelector('nav .on'); if (on) tab(o
 // ---- quiz ----
 const order = (list, seed) => [...list].sort((a, b) => hash(a + seed) - hash(b + seed));   // same shuffle every time
 const hash = t => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 9973 };
-// For each stop I lead: spot the fake, then up to three of my facts for me to ask the other person.
-const questions = () => STOPS.filter(mine).flatMap(s => (data.notes[s.id]?.fake && facts(data.notes[s.id]).length ? [{ s, fake: true, key: s.id + '#fake' }] : []).concat(order([...new Set(facts(data.notes[s.id]))], s.id).slice(0, POINTS.perStop).map(fact => ({ s, fact, key: s.id + '|' + fact }))));
-const blankAt = {};   // which word is hidden, if I asked for a different one
-function blank(fact, turn) {   // hide a number if there is one, otherwise a long word
-  const words = [...fact.matchAll(/[\p{L}\p{N}](?:[\p{L}\p{N}'’.,-]*[\p{L}\p{N}])?/gu)]; if (words.length < 3) return;
-  const best = words.filter(w => /\d/.test(w[0]) || w[0].length > 3).sort((a, b) => /\d/.test(b[0]) - /\d/.test(a[0]) || b[0].length - a[0].length);
-  if (!best.length) return;
-  const w = best[turn % best.length]; return { text: fact.slice(0, w.index) + '_____' + fact.slice(w.index + w[0].length), answer: w[0], more: best.length > 1 };
+// My quiz comes from the other person's facts. For each stop they lead: spot the fake, then up to three facts with a gap.
+const quizFor = (stops, notes) => stops.flatMap(s => (notes[s.id]?.fake && facts(notes[s.id]).length ? [{ s, fake: true, key: s.id + '#fake' }] : []).concat(order([...new Set(facts(notes[s.id]))].filter(blank), s.id).slice(0, POINTS.perStop).map(fact => ({ s, fact, key: s.id + '|' + fact }))));
+const questions = () => quizFor(STOPS.filter(s => s.lead === other()), theirNotes);
+const wordsIn = text => [...text.matchAll(/[\p{L}\p{N}](?:[\p{L}\p{N}'’.,-]*[\p{L}\p{N}])?/gu)];
+function blank(fact) {   // hide a number if there is one, otherwise the longest word
+  const words = wordsIn(fact); if (words.length < 3) return;
+  const [w] = words.filter(w => /\d/.test(w[0]) || w[0].length > 3).sort((a, b) => /\d/.test(b[0]) - /\d/.test(a[0]) || b[0].length - a[0].length);
+  return w && { text: fact.slice(0, w.index) + '_____' + fact.slice(w.index + w[0].length), answer: w[0] };
 }
-function spotFake(s, key) {   // shown to the other person on my phone
-  const n = data.notes[s.id], name = PEOPLE[other()], done = data.asked[key];
+const ending = n => n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th';
+function choices(s, fact, answer) {   // the right answer and two wrong ones, the same every time
+  const digits = answer.match(/\d+/)?.[0]; let wrong;
+  if (digits) {
+    const n = +digits, steps = n >= 1000 ? [-112, -60, -35, -10, 12, 25, 48, 90] : n >= 100 ? [-40, -25, 30, 50] : n > 20 ? [-10, -5, 5, 10] : [-2, -1, 1, 2, 3];
+    wrong = steps.map(x => n + x).filter(x => x > 0 && !(digits.length === 4 && n <= LAST && x > LAST)).map(x => answer.replace(digits, x).replace(/(\d)(st|nd|rd|th)$/, (_, d) => d + ending(x)));
+  } else {
+    const has = wordsIn(fact).map(w => w[0].toLowerCase()), big = w => w[0] !== w[0].toLowerCase();
+    const pool = STOPS.filter(x => x === s || (x.lead === other() && known(x))).flatMap(x => [...facts(theirNotes[x.id]), ...x.tell]).flatMap(f => wordsIn(f).filter(w => w.index).map(w => w[0]));
+    wrong = [...new Set(pool)].filter(w => w.length > 3 && !/\d/.test(w) && !has.includes(w.toLowerCase()))
+      .sort((a, b) => (big(b) === big(answer)) - (big(a) === big(answer)) || Math.abs(a.length - answer.length) - Math.abs(b.length - answer.length)).slice(0, 5);
+  }
+  return order([answer, ...order([...new Set(wrong)], fact).slice(0, 2)], fact + s.id);
+}
+function spotFake(s, key) {
+  const n = theirNotes[s.id], name = PEOPLE[other()], done = data.asked[key];
   const pick = t => { data.asked[key] = t === n.fake ? 'yes' : 'no'; save(); spotFake(s, key) };
-  $('body').replaceChildren(el('div', { className: 'in' }, el('h2', { textContent: done ? done === 'yes' ? `Well spotted, ${name}!` : `Fooled you, ${name}!` : `${name}, which one is fake?` }), el('p', { className: 'meta', textContent: s.name }),
-    ...told(s, n).map(t => el('button', { className: 'opt' + (done && t === n.fake ? ' no' : ''), disabled: !!done, textContent: done && t === n.fake ? `Fake: ${t}` : t, onclick: () => pick(t) }))));
+  $('body').replaceChildren(el('div', { className: 'in' }, el('h2', { textContent: done ? done === 'yes' ? 'Well spotted!' : `${name} fooled you!` : 'Which one is fake?' }), el('p', { className: 'meta', textContent: s.name }),
+    ...(done ? [el('p', { textContent: `The fake was: ${n.fake}` })] : told(s, n).map(t => el('button', { className: 'opt', textContent: t, onclick: () => pick(t) })))));
   if (!$('sheet').open) $('sheet').showModal(); $('sheet').scrollTop = 0;
 }
 function drawQuiz() {
-  const name = PEOPLE[other()], list = questions(), locked = !!data.final.ready, wasOpen = $('extra')?.open;
-  const out = [el('h2', { textContent: `Quiz ${name}` }), el('p', { textContent: `On the train home, start each stop by handing ${name} your phone to spot the fake. Then read out the questions, say "blank" for the gap and tap how ${name} did. Getting them all right earns ${POINTS.quiz} points.` })];
-  for (const s of STOPS.filter(mine)) {
-    const fake = list.find(q => q.s === s && q.fake), qs = list.filter(q => q.s === s && !q.fake); out.push(el('h3', { textContent: s.name }));
-    if (qs.length < POINTS.perStop) out.push(el('p', { className: 'lock', textContent: `${qs.length} of ${POINTS.perStop} facts. Add more under Stops to give ${name} more questions.` }));
+  const name = PEOPLE[other()], list = questions(), locked = !!data.final.ready, wasOpen = $('extra')?.open, top = $('tab-quiz').scrollTop;
+  const out = [el('h2', { textContent: `${name}'s quiz for you` }), el('p', { textContent: `Made from the facts ${name} wrote. Do it on the train home: spot the fake at each stop, then fill in the gaps. Getting them all right earns ${POINTS.quiz} points.` })];
+  if (list.length) out.push(el('p', { className: 'score', textContent: `${list.filter(q => data.asked[q.key] === 'yes').length} right, ${list.filter(q => !data.asked[q.key]).length} to go` }));
+  for (const s of STOPS.filter(s => s.lead === other())) {
+    const fake = list.find(q => q.s === s && q.fake), qs = list.filter(q => q.s === s && !q.fake);
+    if (!known(s)) { out.push(el('p', { className: 'lock', textContent: `${s.time} mystery stop: ${fake || qs.length ? `unlocks when you arrive and tap "We're here!" under Stops.` : `no facts from ${name} yet.`}` })); continue }
+    out.push(el('h3', { textContent: s.name }));
+    if (!fake && !qs.length) { out.push(el('p', { className: 'lock', textContent: `No facts from ${name} yet. They appear here once ${name} saves them.` })); continue }
     if (fake) {
       const a = data.asked[fake.key];
-      out.push(el('button', { className: a ? 'opt ' + a : 'main', disabled: locked && !a, textContent: a ? `Fake fact: ${name} ${a === 'yes' ? 'spotted it' : 'was fooled'}` : `Hand ${name} your phone: spot the fake`, onclick: () => spotFake(s, fake.key) }));
+      out.push(el('button', { className: a ? 'opt ' + a : 'main', disabled: !!a || locked, textContent: a ? a === 'yes' ? 'You spotted the fake' : 'The fake fooled you' : 'Spot the fake', onclick: () => spotFake(s, fake.key) }));
       if (!a) { if (qs.length) out.push(el('p', { className: 'lock', textContent: `${qs.length} ${qs.length === 1 ? 'question appears' : 'questions appear'} after that, so they don't give the fake away.` })); continue }
     }
     for (const { fact, key } of qs) {
-      const b = blank(fact, blankAt[key] || 0), mark = (v, text) => el('button', { className: 'opt' + (data.asked[key] === v ? v === 'yes' ? ' yes' : ' no' : ''), textContent: text, disabled: locked, onclick: () => { data.asked[key] = v; save(); drawQuiz() } });
-      out.push(el('div', { className: 'ask fact' }, el('b', { textContent: b ? b.text : `Ask a question about: ${fact}` }), ...(b ? [el('p', { textContent: `Answer: ${b.answer}` })] : []),
-        el('div', { className: 'choices' }, mark('yes', `${name} got it`), mark('no', `${name} missed it`)), ...(b?.more ? [el('button', { className: 'swap', textContent: 'Hide a different word', onclick: () => { blankAt[key] = (blankAt[key] || 0) + 1; drawQuiz() } })] : [])));
+      const b = blank(fact), a = data.asked[key], given = data.answers[key];
+      out.push(el('div', { className: 'ask fact' }, el('b', { textContent: a ? fact : b.text }), ...choices(s, fact, b.answer).map(o => el('button', { className: 'opt' + (a ? o === b.answer ? ' yes' : o === given ? ' no' : '' : ''), textContent: o, disabled: !!a || locked,
+        onclick: () => { data.answers[key] = o; data.asked[key] = o === b.answer ? 'yes' : 'no'; save(); drawQuiz() } }))));
     }
   }
+  const own = STOPS.filter(mine), made = quizFor(own, data.notes);
+  out.push(el('h3', { textContent: `Your quiz for ${name}` }), el('p', { className: 'lock', textContent: `Made from your notes. It appears on ${name}'s phone by itself.` }),
+    el('ul', {}, ...own.map(s => { const qs = made.filter(q => q.s === s), gaps = qs.filter(q => !q.fake).length; return el('li', { textContent: `${s.name}: ${gaps} of ${POINTS.perStop} questions${qs.length > gaps ? ' and a fake' : ', no fake yet'}` }) })));
   out.push(el('details', { id: 'extra', className: 'peek', open: !!wasOpen }, el('summary', { textContent: 'Extra questions, no points' }), ...extras()));
-  $('tab-quiz').replaceChildren(...out);
+  $('tab-quiz').replaceChildren(...out); $('tab-quiz').scrollTop = top;
 }
 function extras() {   // the ready-made questions, plus any I wrote myself
   const name = PEOPLE[other()], out = [el('h3', { textContent: `Were you listening to ${name}?` })];
@@ -318,7 +375,7 @@ function drawHunt() {
 }
 
 // ---- final score ----
-// This code carries who, hunt points without the date, the year, and the quiz points the OTHER person earned.
+// This code carries who, hunt points without the date, the year, and that person's own quiz points.
 const YEARS = LAST - FIRST + 2;
 const finalCode = (who, hunt, year, quiz) => String(10000000 + 11 * (((Object.keys(PEOPLE).indexOf(who) * 30 + hunt) * YEARS + (year && year - FIRST + 1)) * 20 + quiz));
 function readFinal(who, code) {
@@ -334,9 +391,8 @@ function drawScore() {
 
   if (f.theirs) {
     const t = f.theirs, oldest = (a, b) => a && (!b || a <= b) ? datePoints : 0;   // the same year scores for both
-    // quiz points cross over: each phone marked the other person's answers
     const rows = [['Scavenger hunt and extras', ticked(), t.hunt], [`Oldest date (${year || 'none'}, ${t.year || 'none'})`, oldest(year, t.year), oldest(t.year, year)],
-      ['Colour photos', data.photos * POINTS.photo, data.theirs.photos * POINTS.photo], ['Colour guess', guessPoints(myHunt(), data.theirs.colour), guessPoints(data.theirs, data.colour)], ['Quiz', t.quiz, right]];
+      ['Colour photos', data.photos * POINTS.photo, data.theirs.photos * POINTS.photo], ['Colour guess', guessPoints(myHunt(), data.theirs.colour), guessPoints(data.theirs, data.colour)], ['Quiz', right, t.quiz]];
     const my = rows.reduce((n, r) => n + r[1], 0), their = rows.reduce((n, r) => n + r[2], 0), line = (tag, cells) => el('tr', {}, ...cells.map(c => el(tag, { textContent: c })));
     return show(el('h2', { textContent: my === their ? "It's a draw!" : `${my > their ? PEOPLE[me] : them} wins!` }),
       el('table', {}, el('thead', {}, line('th', ['', PEOPLE[me], them])), el('tbody', {}, ...rows.map(r => line('td', r))), el('tfoot', {}, line('th', ['Total', my, their]))),
@@ -345,7 +401,7 @@ function drawScore() {
   if (f.ready) return show(el('h2', { textContent: 'The big reveal' }), el('p', { textContent: `Swap codes with ${them} to see who won.` }),
     ...swapCodes(finalCode(me, ticked(), year, right), code => readFinal(other(), code), theirs => set({ theirs }), () => set({ ready: false })));
 
-  const steps = [['hunt', 'Finish the scavenger hunt', data.hunt.done], ['colour', 'Guess and reveal the colours', !!data.theirs], ['quiz', asked.length ? `Quiz ${them} on your facts${todo ? ` (${todo} left)` : ''}` : `Quiz ${them}: you have no facts yet`, asked.length && !todo]];
+  const steps = [['hunt', 'Finish the scavenger hunt', data.hunt.done], ['colour', 'Guess and reveal the colours', !!data.theirs], ['quiz', asked.length ? `Answer ${them}'s quiz${todo ? ` (${todo} left)` : ''}` : `Answer ${them}'s quiz: no facts from ${them} yet`, asked.length && !todo]];
   const ready = steps.every(s => s[2]);
   show(el('h2', { textContent: 'Final score' }), el('p', { textContent: 'Do these three things, then see who won the day.' }),
     ...steps.map(([to, text, done]) => el('button', { className: 'opt' + (done ? ' yes' : ''), textContent: (done ? '✓ ' : '') + text, onclick: () => tab(to) })),
